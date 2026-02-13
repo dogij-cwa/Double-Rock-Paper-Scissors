@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>左一拳右一拳 - 決勝負</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap');
+        
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #f0f4f8;
+            user-select: none;
+        }
+
+        .hand-btn {
+            transition: all 0.2s;
+        }
+        .hand-btn:active {
+            transform: scale(0.95);
+        }
+        .hand-btn.selected {
+            ring-width: 4px;
+            transform: scale(1.05);
+            z-index: 10;
+        }
+        
+        /* Disable interaction */
+        .disabled-hand {
+            opacity: 0.4;
+            cursor: not-allowed;
+            pointer-events: none;
+            filter: grayscale(80%);
+        }
+        
+        /* Locked selection (cannot change) */
+        .locked-hand {
+            pointer-events: none;
+            ring-width: 4px;
+            ring-color: #94a3b8; /* Slate-400 */
+        }
+
+        .phase-container {
+            animation: fadeIn 0.5s ease-out;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .result-emoji {
+            font-size: 3rem;
+            animation: popIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+
+        @keyframes popIn {
+            from { transform: scale(0); }
+            to { transform: scale(1); }
+        }
+        
+        .cpu-card {
+            transition: all 0.3s ease;
+        }
+        .cpu-card.revealed {
+            transform: rotateY(0deg);
+            background-color: #fef2f2; /* Red-50 */
+            border-color: #fca5a5; /* Red-300 */
+            color: #ef4444;
+        }
+        .cpu-card.hidden-card {
+            background-color: #e2e8f0;
+            color: #94a3b8;
+        }
+        
+        select:focus {
+            outline: none;
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center min-h-screen py-6 px-4">
+
+    <!-- Header & Score -->
+    <header class="w-full max-w-md text-center mb-6">
+        <h1 class="text-3xl font-bold text-slate-800 mb-2">左一拳右一拳</h1>
+        
+        <div class="flex justify-between items-end mb-4 px-2">
+            <p class="text-sm text-slate-500">先贏兩場者獲勝</p>
+            <div class="flex items-center gap-2">
+                <label for="difficulty" class="text-xs text-slate-500 font-bold">難度:</label>
+                <select id="difficulty" onchange="resetGame()" class="text-sm border-2 border-slate-200 rounded-lg px-2 py-1 bg-white text-slate-700 cursor-pointer hover:border-blue-400 transition">
+                    <option value="random">隨機</option>
+                    <option value="simple">簡單 (針對上一步)</option>
+                    <option value="hard">困難 (計算機率)</option>
+                </select>
+            </div>
+        </div>
+        
+        <div class="flex justify-between items-center bg-white p-4 rounded-xl shadow-md">
+            <div class="text-center w-1/3">
+                <p class="text-sm text-slate-500">電腦</p>
+                <p class="text-2xl font-bold text-red-500" id="score-cpu">0</p>
+            </div>
+            <div class="text-center w-1/3 text-lg font-bold text-slate-300">VS</div>
+            <div class="text-center w-1/3">
+                <p class="text-sm text-slate-500">玩家</p>
+                <p class="text-2xl font-bold text-blue-500" id="score-player">0</p>
+            </div>
+        </div>
+    </header>
+
+    <!-- Game Area -->
+    <main class="w-full max-w-md bg-white rounded-2xl shadow-lg p-6 min-h-[500px] flex flex-col justify-center relative overflow-hidden">
+        
+        <!-- Game Over Overlay -->
+        <div id="game-over-screen" class="hidden absolute inset-0 bg-white/95 z-50 flex flex-col items-center justify-center text-center p-6">
+            <div id="final-result-icon" class="text-6xl mb-4">🏆</div>
+            <h2 id="final-result-title" class="text-3xl font-bold mb-2 text-slate-800">遊戲結束</h2>
+            <p id="final-result-msg" class="text-slate-600 mb-6">恭喜獲勝！</p>
+            <button onclick="resetGame()" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-8 rounded-full shadow-lg transition transform hover:scale-105">
+                再玩一次
+            </button>
+        </div>
+
+        <!-- Phase 1: Select Hands -->
+        <div id="phase-1" class="phase-container flex flex-col h-full justify-between">
+            
+            <!-- CPU Display -->
+            <div class="mb-4 bg-slate-50 p-3 rounded-xl border border-slate-100">
+                <p class="text-xs font-bold text-slate-400 mb-2 uppercase tracking-wider text-center">電腦的手</p>
+                <div class="flex justify-center gap-6">
+                    <!-- CPU Left -->
+                    <div class="flex flex-col items-center">
+                        <div id="cpu-p1-left" class="cpu-card hidden-card w-16 h-16 rounded-xl border-2 border-slate-200 flex items-center justify-center text-2xl shadow-sm">
+                            <i class="fa-solid fa-question"></i>
+                        </div>
+                        <span class="text-xs text-slate-400 mt-1">左手</span>
+                    </div>
+                    <!-- CPU Right -->
+                    <div class="flex flex-col items-center">
+                        <div id="cpu-p1-right" class="cpu-card hidden-card w-16 h-16 rounded-xl border-2 border-slate-200 flex items-center justify-center text-2xl shadow-sm opacity-50">
+                            <i class="fa-solid fa-question"></i>
+                        </div>
+                        <span class="text-xs text-slate-400 mt-1">右手</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="text-center mb-2">
+                <h3 class="text-lg font-bold text-slate-700">你的回合</h3>
+                <p class="text-xs text-slate-500 mt-1"><span id="rule-hint" class="text-red-500 hidden">注意：左手不能出上一局的右手 (<span id="prev-right-name"></span>)</span></p>
+            </div>
+
+            <!-- Left Hand Selection -->
+            <div class="mb-4">
+                <p class="text-sm font-bold text-blue-600 mb-2 border-b border-blue-100 pb-1">1. 左手出什麼? <span id="step1-status" class="text-xs font-normal text-slate-400 ml-2"></span></p>
+                <div class="flex justify-between gap-2" id="left-hand-options">
+                    <!-- Buttons generated by JS -->
+                </div>
+            </div>
+
+            <!-- Right Hand Selection -->
+            <div class="mb-6 opacity-50 transition-opacity" id="right-hand-container">
+                <p class="text-sm font-bold text-blue-600 mb-2 border-b border-blue-100 pb-1">2. 右手出什麼?</p>
+                <div class="flex justify-between gap-2" id="right-hand-options">
+                    <!-- Buttons generated by JS -->
+                </div>
+            </div>
+
+            <button id="confirm-hands-btn" onclick="goToPhase2()" disabled class="w-full bg-slate-200 text-slate-400 font-bold py-3 rounded-xl transition cursor-not-allowed">
+                請先完成出拳
+            </button>
+        </div>
+
+        <!-- Phase 2: Retract Hand (Choose one to keep) -->
+        <div id="phase-2" class="phase-container hidden flex flex-col h-full items-center justify-between py-2">
+            
+            <!-- CPU Hands Display for Phase 2 -->
+            <div class="w-full mb-4">
+                <p class="text-center text-xs text-slate-400 mb-2">電腦的手牌</p>
+                <div class="flex justify-center gap-6">
+                    <div class="flex flex-col items-center">
+                        <div id="p2-cpu-left" class="w-16 h-16 bg-red-50 rounded-xl flex items-center justify-center text-3xl text-red-500 border-2 border-red-200 shadow-sm"></div>
+                        <span class="text-xs text-slate-400 mt-1">左手</span>
+                    </div>
+                    <div class="flex flex-col items-center">
+                        <div id="p2-cpu-right" class="w-16 h-16 bg-red-50 rounded-xl flex items-center justify-center text-3xl text-red-500 border-2 border-red-200 shadow-sm"></div>
+                        <span class="text-xs text-slate-400 mt-1">右手</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="text-center my-4">
+                <h3 class="text-lg font-bold text-slate-700">第二階段：收一拳</h3>
+                <p class="text-sm text-slate-500">點擊你想 <span class="text-blue-600 font-bold">保留</span> 的拳</p>
+            </div>
+
+            <div class="flex justify-center gap-8 w-full mb-4">
+                <div id="keep-left" onclick="chooseFinalHand('left')" class="cursor-pointer group flex flex-col items-center transition hover:scale-105">
+                    <span class="text-sm text-slate-400 mb-2">我的左手</span>
+                    <div id="p2-left-icon" class="w-20 h-20 bg-blue-50 rounded-2xl flex items-center justify-center text-4xl text-blue-600 border-2 border-blue-200 group-hover:bg-blue-100 shadow-sm ring-4 ring-transparent group-hover:ring-blue-100 transition-all">
+                        <!-- Icon -->
+                    </div>
+                </div>
+
+                <div id="keep-right" onclick="chooseFinalHand('right')" class="cursor-pointer group flex flex-col items-center transition hover:scale-105">
+                    <span class="text-sm text-slate-400 mb-2">我的右手</span>
+                    <div id="p2-right-icon" class="w-20 h-20 bg-blue-50 rounded-2xl flex items-center justify-center text-4xl text-blue-600 border-2 border-blue-200 group-hover:bg-blue-100 shadow-sm ring-4 ring-transparent group-hover:ring-blue-100 transition-all">
+                        <!-- Icon -->
+                    </div>
+                </div>
+            </div>
+            
+            <div class="text-center text-slate-400 text-xs">
+                請觀察電腦的手牌，做出明智的選擇！
+            </div>
+        </div>
+
+        <!-- Phase 3: Result -->
+        <div id="phase-3" class="phase-container hidden flex flex-col h-full items-center justify-center">
+            <h3 class="text-lg font-bold text-slate-700 mb-6">對決結果</h3>
+
+            <div class="flex justify-between items-center w-full mb-8 px-4">
+                <!-- CPU -->
+                <div class="flex flex-col items-center w-1/3">
+                    <span class="text-xs text-slate-400 mb-1">電腦保留</span>
+                    <div id="res-cpu-icon" class="w-20 h-20 bg-red-50 rounded-full flex items-center justify-center text-3xl text-red-500 border-2 border-red-200 shadow-sm">
+                        ?
+                    </div>
+                    <span id="res-cpu-text" class="text-sm font-bold text-slate-600 mt-2"></span>
+                </div>
+
+                <!-- VS -->
+                <div class="flex flex-col items-center w-1/3">
+                    <span class="text-2xl font-black text-slate-200 italic">VS</span>
+                </div>
+
+                <!-- Player -->
+                <div class="flex flex-col items-center w-1/3">
+                    <span class="text-xs text-slate-400 mb-1">你保留</span>
+                    <div id="res-player-icon" class="w-20 h-20 bg-blue-50 rounded-full flex items-center justify-center text-3xl text-blue-600 border-2 border-blue-200 shadow-sm">
+                        ?
+                    </div>
+                    <span id="res-player-text" class="text-sm font-bold text-slate-600 mt-2"></span>
+                </div>
+            </div>
+
+            <div id="round-result-msg" class="text-2xl font-bold mb-8 text-slate-800 result-emoji">
+                平手! 😐
+            </div>
+
+            <button onclick="nextRound()" class="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-3 rounded-xl shadow-lg transition">
+                下一局
+            </button>
+        </div>
+
+    </main>
+
+    <!-- Rules hint bottom -->
+    <div class="max-w-md w-full mt-4 bg-white/50 p-3 rounded-lg text-xs text-slate-500 text-center">
+        規則：先贏 2 場勝利。同一回合雙手不能相同。<br>上一回合的「右手」不能作為下一回合的「左手」。
+    </div>
+
+    <script>
+        // Constants
+        const ROCK = 'rock';
+        const PAPER = 'paper';
+        const SCISSORS = 'scissors';
+        const OPTIONS = [ROCK, PAPER, SCISSORS];
+        
+        const HAND_ICONS = {
+            [ROCK]: '<i class="fa-regular fa-hand-back-fist"></i>',
+            [PAPER]: '<i class="fa-regular fa-hand"></i>',
+            [SCISSORS]: '<i class="fa-regular fa-hand-scissors"></i>'
+        };
+
+        const HAND_NAMES = {
+            [ROCK]: '石頭',
+            [PAPER]: '布',
+            [SCISSORS]: '剪刀'
+        };
+
+        // State
+        let gameState = {
+            playerScore: 0,
+            cpuScore: 0,
+            step: 0, // 0: Start, 1: Left Selected, 2: Right Selected
+            playerLeft: null,
+            playerRight: null,
+            cpuLeft: null,
+            cpuRight: null,
+            playerFinal: null,
+            cpuFinal: null,
+            prevPlayerRight: null,
+            prevCpuRight: null
+        };
+
+        // DOM Elements
+        const phase1 = document.getElementById('phase-1');
+        const phase2 = document.getElementById('phase-2');
+        const phase3 = document.getElementById('phase-3');
+        const leftOptionsDiv = document.getElementById('left-hand-options');
+        const rightOptionsDiv = document.getElementById('right-hand-options');
+        const confirmBtn = document.getElementById('confirm-hands-btn');
+        const scorePlayerEl = document.getElementById('score-player');
+        const scoreCpuEl = document.getElementById('score-cpu');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const rightHandContainer = document.getElementById('right-hand-container');
+        const difficultySelect = document.getElementById('difficulty');
+        
+        // CPU UI Elements
+        const cpuP1Left = document.getElementById('cpu-p1-left');
+        const cpuP1Right = document.getElementById('cpu-p1-right');
+
+        function init() {
+            renderOptions();
+        }
+
+        function resetGame() {
+            gameState.playerScore = 0;
+            gameState.cpuScore = 0;
+            gameState.prevPlayerRight = null;
+            gameState.prevCpuRight = null;
+            updateScoreboard();
+            gameOverScreen.classList.add('hidden');
+            nextRound();
+        }
+
+        function nextRound() {
+            // Reset selection state
+            gameState.playerLeft = null;
+            gameState.playerRight = null;
+            gameState.playerFinal = null;
+            gameState.step = 0;
+            
+            // Reset UI State
+            phase3.classList.add('hidden');
+            phase2.classList.add('hidden');
+            phase1.classList.remove('hidden');
+            
+            // Reset CPU UI in Phase 1
+            cpuP1Left.className = "cpu-card hidden-card w-16 h-16 rounded-xl border-2 border-slate-200 flex items-center justify-center text-2xl shadow-sm";
+            cpuP1Left.innerHTML = '<i class="fa-solid fa-question"></i>';
+            cpuP1Right.className = "cpu-card hidden-card w-16 h-16 rounded-xl border-2 border-slate-200 flex items-center justify-center text-2xl shadow-sm opacity-50";
+            cpuP1Right.innerHTML = '<i class="fa-solid fa-question"></i>';
+
+            rightHandContainer.classList.add('opacity-50');
+            document.getElementById('step1-status').innerText = "";
+
+            renderOptions();
+            updateConfirmButton();
+        }
+
+        // --- Helper: Logic ---
+        function getBeatingHand(target) {
+            if (target === ROCK) return PAPER;
+            if (target === PAPER) return SCISSORS;
+            if (target === SCISSORS) return ROCK;
+            return null;
+        }
+
+        function checkWin(p, c) {
+            if (p === c) return 0; // Tie
+            if ((p === ROCK && c === SCISSORS) ||
+                (p === SCISSORS && c === PAPER) ||
+                (p === PAPER && c === ROCK)) {
+                return 1; // Player wins
+            }
+            return -1; // CPU wins
+        }
+
+        // --- Phase 1: Selection ---
+
+        function renderOptions() {
+            // Helper to create buttons
+            const createBtn = (hand, side) => {
+                const btn = document.createElement('button');
+                btn.className = `hand-btn flex-1 py-3 rounded-lg border-2 border-slate-200 text-2xl text-slate-600 bg-white hover:bg-slate-50 focus:outline-none transition relative`;
+                btn.innerHTML = HAND_ICONS[hand];
+                btn.dataset.hand = hand;
+                btn.dataset.side = side;
+                
+                // Rule: Left cannot be previous Right
+                if (side === 'left' && gameState.prevPlayerRight === hand) {
+                    btn.classList.add('disabled-hand');
+                    const tooltip = document.createElement('span');
+                    tooltip.className = 'absolute -top-2 -right-2 bg-red-500 text-white text-[10px] px-1.5 rounded-full';
+                    tooltip.innerText = '禁';
+                    btn.appendChild(tooltip);
+                }
+
+                btn.onclick = () => selectHand(hand, side);
+                return btn;
+            };
+
+            // Rule Hint Text
+            const ruleHint = document.getElementById('rule-hint');
+            const prevRightName = document.getElementById('prev-right-name');
+            if (gameState.prevPlayerRight) {
+                ruleHint.classList.remove('hidden');
+                prevRightName.innerText = HAND_NAMES[gameState.prevPlayerRight];
+            } else {
+                ruleHint.classList.add('hidden');
+            }
+
+            leftOptionsDiv.innerHTML = '';
+            OPTIONS.forEach(opt => leftOptionsDiv.appendChild(createBtn(opt, 'left')));
+
+            rightOptionsDiv.innerHTML = '';
+            OPTIONS.forEach(opt => rightOptionsDiv.appendChild(createBtn(opt, 'right')));
+            
+            updateButtonVisuals();
+        }
+
+        function selectHand(hand, side) {
+            if (side === 'left') {
+                if (gameState.step >= 1) return; // Locked
+                
+                gameState.playerLeft = hand;
+                gameState.step = 1;
+                
+                // 1. Generate CPU Left
+                generateCpuLeft();
+                
+                // 2. Reveal CPU Left
+                revealCpuLeft();
+                
+                // 3. Unlock Right Side UI
+                rightHandContainer.classList.remove('opacity-50');
+                document.getElementById('step1-status').innerText = "(已鎖定)";
+                
+            } else if (side === 'right') {
+                if (gameState.step < 1) return; // Must pick left first
+                
+                gameState.playerRight = hand;
+                gameState.step = 2;
+                
+                // 1. Generate CPU Right (Now CPU knows P-Left and P-Right)
+                generateCpuRight();
+                // CPU Right remains hidden until Phase 2
+            }
+
+            updateButtonVisuals();
+            updateConfirmButton();
+        }
+
+        function updateButtonVisuals() {
+            // Left Side
+            Array.from(leftOptionsDiv.children).forEach(btn => {
+                const hand = btn.dataset.hand;
+                let baseClass = 'hand-btn flex-1 py-3 rounded-lg border-2 text-2xl transition relative ';
+                
+                if (gameState.playerLeft === hand) {
+                    if (gameState.step >= 1) {
+                        btn.className = baseClass + 'bg-blue-100 border-blue-500 text-blue-600 ring-2 ring-blue-200 locked-hand scale-105';
+                    } else {
+                        btn.className = baseClass + 'bg-blue-50 border-blue-500 text-blue-600 ring-2 ring-blue-200 selected';
+                    }
+                } else {
+                    if (gameState.step >= 1) {
+                         btn.className = baseClass + 'bg-slate-100 border-slate-200 text-slate-300 pointer-events-none';
+                    } else {
+                        btn.className = baseClass + 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50';
+                    }
+                    if (hand === gameState.prevPlayerRight) btn.classList.add('disabled-hand');
+                }
+            });
+
+            // Right Side
+            Array.from(rightOptionsDiv.children).forEach(btn => {
+                const hand = btn.dataset.hand;
+                if (gameState.step < 1) {
+                    btn.classList.add('pointer-events-none');
+                    return;
+                }
+                
+                btn.classList.remove('pointer-events-none');
+                let baseClass = 'hand-btn flex-1 py-3 rounded-lg border-2 text-2xl transition relative ';
+
+                if (gameState.playerLeft === hand) {
+                     btn.className = baseClass + 'bg-slate-100 border-slate-200 text-slate-300 disabled-hand';
+                     return;
+                }
+
+                if (gameState.playerRight === hand) {
+                    btn.className = baseClass + 'bg-blue-50 border-blue-500 text-blue-600 ring-2 ring-blue-200 selected';
+                } else {
+                    btn.className = baseClass + 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50';
+                }
+            });
+        }
+
+        function updateConfirmButton() {
+            if (gameState.step === 2) {
+                confirmBtn.disabled = false;
+                confirmBtn.innerText = "出拳 / 下一階段";
+                confirmBtn.className = "w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-xl shadow-md transition transform active:scale-95";
+            } else {
+                confirmBtn.disabled = true;
+                confirmBtn.innerText = "請先完成出拳";
+                confirmBtn.className = "w-full bg-slate-200 text-slate-400 font-bold py-3 rounded-xl transition cursor-not-allowed";
+            }
+        }
+
+        function generateCpuLeft() {
+            const diff = difficultySelect.value;
+            let allowedLeft = OPTIONS.filter(h => h !== gameState.prevCpuRight);
+            
+            // Logic for CPU Left
+            if (diff === 'simple' && gameState.prevPlayerRight) {
+                // Simple: Try to beat player's previous Right Hand
+                const ideal = getBeatingHand(gameState.prevPlayerRight);
+                if (allowedLeft.includes(ideal)) {
+                    gameState.cpuLeft = ideal;
+                    return;
+                }
+            }
+            
+            // Random or Hard(1st move random) or Simple(if ideal invalid)
+            gameState.cpuLeft = allowedLeft[Math.floor(Math.random() * allowedLeft.length)];
+        }
+        
+        function revealCpuLeft() {
+            cpuP1Left.innerHTML = HAND_ICONS[gameState.cpuLeft];
+            cpuP1Left.className = "cpu-card revealed w-16 h-16 rounded-xl border-2 flex items-center justify-center text-3xl shadow-sm";
+            cpuP1Right.classList.remove('opacity-50');
+        }
+
+        function generateCpuRight() {
+            const diff = difficultySelect.value;
+            let allowedRight = OPTIONS.filter(h => h !== gameState.cpuLeft);
+            
+            if (diff === 'simple') {
+                // Simple: Try to beat player's CURRENT Left Hand (since P-Left is visible)
+                const ideal = getBeatingHand(gameState.playerLeft);
+                if (allowedRight.includes(ideal)) {
+                    gameState.cpuRight = ideal;
+                    return;
+                }
+            } else if (diff === 'hard') {
+                // Hard: Pick a hand that maximizes win options against {P-Left, P-Right}
+                // CPU has {cpuLeft, candidate}. Player has {playerLeft, playerRight}.
+                // We want to pick candidate such that our final set has good matchups.
+                
+                let bestOption = allowedRight[0];
+                let maxWins = -1;
+
+                for (let option of allowedRight) {
+                    // Calculate potential wins for the set {cpuLeft, option} vs {playerLeft, playerRight}
+                    let wins = 0;
+                    const myHands = [gameState.cpuLeft, option];
+                    const playerHands = [gameState.playerLeft, gameState.playerRight];
+
+                    // Heuristic: Count how many of my hands can beat how many of opponent's hands
+                    // This creates a "versatile" hand set
+                    for (let myH of myHands) {
+                        for (let pH of playerHands) {
+                            if (checkWin(pH, myH) === -1) { // -1 means CPU wins
+                                wins++;
+                            }
+                        }
+                    }
+
+                    if (wins > maxWins) {
+                        maxWins = wins;
+                        bestOption = option;
+                    }
+                }
+                gameState.cpuRight = bestOption;
+                return;
+            }
+
+            // Random or fallback
+            gameState.cpuRight = allowedRight[Math.floor(Math.random() * allowedRight.length)];
+        }
+
+        function goToPhase2() {
+            document.getElementById('p2-left-icon').innerHTML = HAND_ICONS[gameState.playerLeft];
+            document.getElementById('p2-right-icon').innerHTML = HAND_ICONS[gameState.playerRight];
+            document.getElementById('p2-cpu-left').innerHTML = HAND_ICONS[gameState.cpuLeft];
+            document.getElementById('p2-cpu-right').innerHTML = HAND_ICONS[gameState.cpuRight];
+            
+            phase1.classList.add('hidden');
+            phase2.classList.remove('hidden');
+        }
+
+        // --- Phase 2: Retract ---
+
+        function chooseFinalHand(side) {
+            gameState.playerFinal = (side === 'left') ? gameState.playerLeft : gameState.playerRight;
+            const diff = difficultySelect.value;
+
+            // CPU Decision Logic
+            let cpuKeepLeft = false;
+
+            if (diff === 'hard') {
+                // Hard: Choose the hand that wins against Player's specific hands
+                // Check CPU Left vs Player Hands
+                const lWins = (checkWin(gameState.playerLeft, gameState.cpuLeft) === -1 ? 1 : 0) + 
+                              (checkWin(gameState.playerRight, gameState.cpuLeft) === -1 ? 1 : 0);
+                
+                // Check CPU Right vs Player Hands
+                const rWins = (checkWin(gameState.playerLeft, gameState.cpuRight) === -1 ? 1 : 0) + 
+                              (checkWin(gameState.playerRight, gameState.cpuRight) === -1 ? 1 : 0);
+
+                if (lWins > rWins) cpuKeepLeft = true;
+                else if (rWins > lWins) cpuKeepLeft = false;
+                else cpuKeepLeft = Math.random() < 0.5; // Tie logic
+
+            } else {
+                // Random or Simple (Simple retraction is random per prompt)
+                cpuKeepLeft = Math.random() < 0.5;
+            }
+
+            gameState.cpuFinal = cpuKeepLeft ? gameState.cpuLeft : gameState.cpuRight;
+
+            // Update constraints
+            gameState.prevPlayerRight = gameState.playerRight;
+            gameState.prevCpuRight = gameState.cpuRight;
+
+            showResult();
+        }
+
+        // --- Phase 3: Result ---
+
+        function showResult() {
+            phase2.classList.add('hidden');
+            phase3.classList.remove('hidden');
+
+            const cpuIconDiv = document.getElementById('res-cpu-icon');
+            const playerIconDiv = document.getElementById('res-player-icon');
+            
+            cpuIconDiv.innerHTML = HAND_ICONS[gameState.cpuFinal];
+            playerIconDiv.innerHTML = HAND_ICONS[gameState.playerFinal];
+            
+            document.getElementById('res-cpu-text').innerText = HAND_NAMES[gameState.cpuFinal];
+            document.getElementById('res-player-text').innerText = HAND_NAMES[gameState.playerFinal];
+
+            const result = checkWin(gameState.playerFinal, gameState.cpuFinal);
+            const msgEl = document.getElementById('round-result-msg');
+            
+            cpuIconDiv.className = "w-20 h-20 rounded-full flex items-center justify-center text-3xl border-2 shadow-sm bg-white border-slate-200 text-slate-400";
+            playerIconDiv.className = "w-20 h-20 rounded-full flex items-center justify-center text-3xl border-2 shadow-sm bg-white border-slate-200 text-slate-400";
+
+            if (result === 0) {
+                msgEl.innerText = "平手! 😐";
+                msgEl.className = "text-2xl font-bold mb-8 text-slate-500 result-emoji";
+            } else if (result === 1) {
+                gameState.playerScore++;
+                msgEl.innerText = "你贏了! 🎉";
+                msgEl.className = "text-2xl font-bold mb-8 text-blue-600 result-emoji";
+                playerIconDiv.className = "w-20 h-20 rounded-full flex items-center justify-center text-3xl border-4 shadow-md bg-blue-100 border-blue-500 text-blue-600";
+            } else {
+                gameState.cpuScore++;
+                msgEl.innerText = "電腦贏了! 🤖";
+                msgEl.className = "text-2xl font-bold mb-8 text-red-600 result-emoji";
+                cpuIconDiv.className = "w-20 h-20 rounded-full flex items-center justify-center text-3xl border-4 shadow-md bg-red-100 border-red-500 text-red-600";
+            }
+
+            updateScoreboard();
+            checkGameOver();
+        }
+
+        function updateScoreboard() {
+            scorePlayerEl.innerText = gameState.playerScore;
+            scoreCpuEl.innerText = gameState.cpuScore;
+        }
+
+        function checkGameOver() {
+            if (gameState.playerScore >= 2 || gameState.cpuScore >= 2) {
+                setTimeout(() => {
+                    const isWin = gameState.playerScore > gameState.cpuScore;
+                    document.getElementById('final-result-title').innerText = isWin ? "勝利！" : "失敗...";
+                    document.getElementById('final-result-msg').innerText = isWin ? "恭喜你贏得比賽！" : "電腦拿下了比賽。";
+                    document.getElementById('final-result-icon').innerText = isWin ? "🏆" : "💀";
+                    gameOverScreen.classList.remove('hidden');
+                }, 1000);
+            }
+        }
+
+        init();
+    </script>
+</body>
+</html>
